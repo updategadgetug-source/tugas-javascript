@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Kuis Cepat</title>
+<style>
+  body{font-family:Inter,system-ui;background:#071026;color:#eef2ff;margin:0;display:flex;align-items:center;justify-content:center;height:100vh}
+  .card{width:760px;background:linear-gradient(180deg,#07122a,#081225);padding:24px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.6)}
+  h1{margin:0 0 12px}
+  .qbox{padding:18px;border-radius:8px;background:rgba(255,255,255,0.02);margin-bottom:12px}
+  .choices{display:grid;gap:8px}
+  button.choice{padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;text-align:left}
+  .meta{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+  .progress{height:8px;background:rgba(255,255,255,0.04);border-radius:999px;overflow:hidden}
+  .progress > div{height:100%;width:0%;background:linear-gradient(90deg,#5eead4,#34d399)}
+  .small{font-size:13px;color:#9fb2c3}
+  .result{padding:12px;background:rgba(255,255,255,0.02);border-radius:8px;margin-top:12px}
+</style>
+</head>
+<body>
+<div class="card" role="application">
+  <h1>Kuis Pengetahuan Umum</h1>
+  <div id="quizArea">
+    <div class="small">Waktu per soal: <span id="timerDisplay">--</span> detik</div>
+    <div class="progress" aria-hidden="true"><div id="progressBar"></div></div>
+
+    <div id="questionBlock" class="qbox">
+      <div id="qText"></div>
+      <div class="choices" id="choices"></div>
+    </div>
+
+    <div class="meta">
+      <div>
+        <button id="prevBtn">Sebelumnya</button>
+        <button id="nextBtn">Berikutnya</button>
+      </div>
+      <div class="small">Soal <span id="curNum">0</span> / <span id="totalNum">0</span></div>
+    </div>
+  </div>
+
+  <div id="resultArea" style="display:none" class="result"></div>
+</div>
+
+<script>
+/* Quiz with random order + timer + review */
+const QUESTIONS = [
+  {q:'Ibu kota Indonesia?', choices:['Bandung','Jakarta','Surabaya','Medan'], answer:1},
+  {q:'Planet terdekat ke matahari?', choices:['Venus','Bumi','Merkurius','Mars'], answer:2},
+  {q:'Siapa penemu telepon?', choices:['Edison','Bell','Tesla','Marconi'], answer:1},
+  {q:'Singkatan HTML?', choices:['HyperText Markup Language','HighText Markup Language','HyperText Make Language','None'], answer:0},
+  {q:'Bahasa pemrograman yang dikembangkan oleh Google?', choices:['Python','Ruby','Go','Perl'], answer:2}
+];
+
+// shuffle and pick 5 (or all)
+let pool = QUESTIONS.slice();
+shuffle(pool);
+const quiz = pool.slice(0, Math.min(5,pool.length)).map((s,idx)=>({...s, id:idx}));
+const total = quiz.length;
+
+const state = { cur:0, answers: new Array(total).fill(null), timerSec:15, timer:null, timeLeft:15, scoresKey:'quiz_scores_v1' };
+
+document.getElementById('totalNum').textContent = total;
+const qText = document.getElementById('qText');
+const choicesEl = document.getElementById('choices');
+const curNum = document.getElementById('curNum');
+const timerDisplay = document.getElementById('timerDisplay');
+const progressBar = document.getElementById('progressBar');
+
+function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]] } }
+
+function renderQuestion(){
+  const s = quiz[state.cur];
+  qText.textContent = s.q;
+  choicesEl.innerHTML = '';
+  s.choices.forEach((c,i)=>{
+    const btn = document.createElement('button');
+    btn.className='choice';
+    btn.textContent = c;
+    btn.dataset.i = i;
+    btn.addEventListener('click', ()=> selectChoice(i));
+    if(state.answers[state.cur] === i) btn.style.border = '2px solid #34d399';
+    choicesEl.appendChild(btn);
+  });
+  curNum.textContent = state.cur+1;
+  updateProgress();
+  startTimer();
+}
+
+function selectChoice(i){
+  state.answers[state.cur]=i;
+  // immediate feedback highlight
+  renderQuestion();
+  // auto next after short delay
+  setTimeout(()=>{ if(state.cur < total-1) goto(state.cur+1); else finishQuiz(); }, 300);
+}
+
+function goto(idx){
+  stopTimer();
+  state.cur = Math.max(0, Math.min(total-1, idx));
+  renderQuestion();
+}
+
+function next(){ if(state.cur<total-1) goto(state.cur+1); else finishQuiz(); }
+function prev(){ if(state.cur>0) goto(state.cur-1); }
+
+document.getElementById('nextBtn').addEventListener('click', next);
+document.getElementById('prevBtn').addEventListener('click', prev);
+
+function startTimer(){
+  stopTimer();
+  state.timeLeft = state.timerSec;
+  timerDisplay.textContent = state.timeLeft;
+  state.timer = setInterval(()=>{
+    state.timeLeft--;
+    timerDisplay.textContent = state.timeLeft;
+    if(state.timeLeft<=0){ stopTimer(); // treat as skipped and go next
+      state.answers[state.cur] = state.answers[state.cur] ?? null;
+      if(state.cur < total-1) goto(state.cur+1); else finishQuiz();
+    }
+  }, 1000);
+}
+function stopTimer(){ if(state.timer) { clearInterval(state.timer); state.timer = null; } }
+
+function updateProgress(){
+  const answered = state.answers.filter(a=>a!==null).length;
+  const pct = Math.round(((state.cur)/total)*100);
+  progressBar.style.width = `${pct}%`;
+}
+
+function finishQuiz(){
+  stopTimer();
+  // calculate score
+  let score = 0;
+  const review = [];
+  quiz.forEach((s,i)=> {
+    const selected = state.answers[i];
+    const correct = s.answer;
+    if(selected === correct) score++;
+    review.push({q:s.q, choices:s.choices, selected, correct});
+  });
+  // save high score
+  const rec = JSON.parse(localStorage.getItem(state.scoresKey) || '[]');
+  rec.push({score, date: new Date().toISOString()});
+  localStorage.setItem(state.scoresKey, JSON.stringify(rec.slice(-10)));
+  // show result + review
+  const r = document.getElementById('resultArea');
+  r.style.display = 'block';
+  document.getElementById('quizArea').style.display = 'none';
+  r.innerHTML = `<h2>Skor: ${score} / ${total}</h2><p class="small">Review jawaban:</p>` +
+    review.map((it,idx)=>`<div style="margin:8px 0;padding:8px;border-radius:6px;background:rgba(255,255,255,0.02)">
+      <strong>${idx+1}. ${escapeHtml(it.q)}</strong><div class="small">Jawaban kamu: ${it.selected===null?'(tidak jawab)':escapeHtml(it.choices[it.selected]||'')}</div>
+      <div class="small">Jawaban benar: ${escapeHtml(it.choices[it.correct])}</div>
+    </div>`).join('') + `<p class="small">Skor tersimpan pada localStorage.</p>`;
+}
+
+function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+renderQuestion();
+</script>
+</body>
+</html>

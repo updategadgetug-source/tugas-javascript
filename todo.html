@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>To-Do SmartTags</title>
+<style>
+  :root{--bg:#0b0f1a;--card:#111425;--accent:#6ad3c8;--muted:#9aa0b1}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui;background:linear-gradient(180deg,#071025 0%, #081026 100%);color:#e8eef7}
+  .wrap{max-width:900px;margin:32px auto;padding:20px;border-radius:10px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));box-shadow:0 6px 24px rgba(2,6,23,0.6)}
+  h1{margin:0 0 8px;font-size:24px}
+  form{display:flex;gap:8px;margin:12px 0}
+  input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+  select,button{padding:10px;border-radius:8px;border:none;background:var(--accent);color:#062023;font-weight:600}
+  .toolbar{display:flex;gap:8px;margin:12px 0;align-items:center}
+  .tags{display:flex;gap:8px;flex-wrap:wrap}
+  .tag{padding:6px 10px;border-radius:999px;background:#162033;border:1px solid rgba(255,255,255,0.03);cursor:pointer}
+  ul.list{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
+  li.item{display:flex;align-items:center;gap:10px;padding:12px;border-radius:8px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.03)}
+  li.item.dragging{opacity:0.6;border-style:dashed}
+  .meta{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .small{font-size:12px;color:var(--muted)}
+  .btn-small{padding:6px 8px;border-radius:6px;background:transparent;border:1px solid rgba(255,255,255,0.04);cursor:pointer;color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap" role="main">
+  <h1>To-Do SmartTags</h1>
+  <p class="small">Tambah tugas, beri tag, seret untuk urutkan. Data otomatis tersimpan.</p>
+
+  <form id="taskForm" aria-label="Tambah tugas">
+    <input id="taskInput" type="text" placeholder="Tulis tugas..." required />
+    <select id="tagSelect" aria-label="Pilih tag">
+      <option value="Umum">Umum</option>
+      <option value="Kuliah">Kuliah</option>
+      <option value="Praktikum">Praktikum</option>
+      <option value="Mendesak">Mendesak</option>
+    </select>
+    <button type="submit">Tambah</button>
+  </form>
+
+  <div class="toolbar">
+    <div class="tags" id="tagsFilter" aria-label="Filter tag"></div>
+    <div style="margin-left:auto" class="small">Undo terakhir: <button id="undoBtn" class="btn-small">Undo</button></div>
+  </div>
+
+  <ul id="list" class="list" aria-live="polite"></ul>
+
+  <p class="small">Tugas tersimpan otomatis — bisa filter & reorder.</p>
+</div>
+
+<script>
+/* Simple To-Do with tags + drag reorder + localStorage */
+const LS_KEY = 'smart_todos_v1';
+let tasks = JSON.parse(localStorage.getItem(LS_KEY) || '[]');
+let lastAction = null;
+
+const listEl = document.getElementById('list');
+const form = document.getElementById('taskForm');
+const input = document.getElementById('taskInput');
+const tagSelect = document.getElementById('tagSelect');
+const tagsFilter = document.getElementById('tagsFilter');
+const undoBtn = document.getElementById('undoBtn');
+let activeFilter = null;
+
+function save() {
+  localStorage.setItem(LS_KEY, JSON.stringify(tasks));
+  render();
+}
+
+function addTask(text, tag){
+  const t = {id:Date.now(), text, tag, done:false};
+  tasks.push(t);
+  lastAction = {type:'add', item:t};
+  save();
+}
+
+function removeTask(id){
+  const idx = tasks.findIndex(x=>x.id===id);
+  if(idx>=0){
+    const removed = tasks.splice(idx,1)[0];
+    lastAction = {type:'remove', item:removed, index:idx};
+    save();
+  }
+}
+
+function toggleDone(id){
+  const t = tasks.find(x=>x.id===id);
+  if(t){ t.done = !t.done; lastAction = {type:'toggle', item:{...t}}; save(); }
+}
+
+function editTask(id,newText,newTag){
+  const t = tasks.find(x=>x.id===id);
+  if(t){ const before = {...t}; t.text=newText; t.tag=newTag; lastAction = {type:'edit', before, after:{...t}}; save(); }
+}
+
+// render
+function render(){
+  // build tag list
+  const uniqueTags = Array.from(new Set(tasks.map(t=>t.tag)));
+  tagsFilter.innerHTML = '<button class="tag" data-tag="">Semua</button>' + uniqueTags.map(tag=>`<button class="tag" data-tag="${tag}">${tag}</button>`).join('');
+  tagsFilter.querySelectorAll('.tag').forEach(b=>{
+    b.addEventListener('click',()=>{ activeFilter = b.dataset.tag || null; highlightActiveTag(); render(); });
+  });
+  highlightActiveTag();
+
+  // tasks
+  const show = tasks.filter(t=>!activeFilter || t.tag===activeFilter);
+  listEl.innerHTML = '';
+  show.forEach(t=>{
+    const li = document.createElement('li');
+    li.className='item';
+    li.draggable = true;
+    li.dataset.id = t.id;
+    if(t.done) li.style.opacity = '0.6';
+    li.innerHTML = `
+      <input type="checkbox" ${t.done?'checked':''} aria-label="Selesai?"/>
+      <div class="txt"><strong>${escapeHtml(t.text)}</strong><div class="small">${t.tag}</div></div>
+      <div class="meta">
+        <button class="btn-small edit">Edit</button>
+        <button class="btn-small del">Hapus</button>
+      </div>`;
+    // events
+    li.querySelector('input[type=checkbox]').addEventListener('change',()=>toggleDone(t.id));
+    li.querySelector('.del').addEventListener('click',()=> removeTask(t.id));
+    li.querySelector('.edit').addEventListener('click',()=> startEdit(t.id));
+    // drag handlers
+    li.addEventListener('dragstart', e=>{ li.classList.add('dragging'); e.dataTransfer.setData('text/plain', t.id); });
+    li.addEventListener('dragend', ()=> li.classList.remove('dragging'));
+    li.addEventListener('dragover', e=> e.preventDefault());
+    li.addEventListener('drop', e=> {
+      e.preventDefault();
+      const draggedId = Number(e.dataTransfer.getData('text/plain'));
+      const targetId = t.id;
+      reorder(draggedId, targetId);
+    });
+    listEl.appendChild(li);
+  });
+}
+
+function highlightActiveTag(){
+  tagsFilter.querySelectorAll('.tag').forEach(b=>{
+    if((b.dataset.tag || '') === (activeFilter||'')) b.style.background = '#1b2b33'; else b.style.background='';
+  });
+}
+
+function reorder(draggedId, targetId){
+  const i = tasks.findIndex(x=>x.id===draggedId);
+  const j = tasks.findIndex(x=>x.id===targetId);
+  if(i<0||j<0||i===j) return;
+  const [item] = tasks.splice(i,1);
+  const newIndex = (i<j) ? j : j;
+  tasks.splice(newIndex,0,item);
+  lastAction = {type:'reorder', from:i, to:newIndex, id:draggedId};
+  save();
+}
+
+function startEdit(id){
+  const t = tasks.find(x=>x.id===id);
+  if(!t) return;
+  const newText = prompt('Edit tugas:', t.text);
+  if(newText===null) return;
+  const newTag = prompt('Tag (contoh: Kuliah, Mendesak):', t.tag) || t.tag;
+  editTask(id, newText.trim() || t.text, newTag.trim() || t.tag);
+}
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, m=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m])); }
+
+form.addEventListener('submit', e=>{
+  e.preventDefault();
+  const text = input.value.trim();
+  const tag = tagSelect.value || 'Umum';
+  if(!text) return alert('Tulis tugas dulu.');
+  addTask(text, tag);
+  input.value = '';
+});
+
+undoBtn.addEventListener('click', ()=>{
+  if(!lastAction) return alert('Tidak ada aksi untuk di-undo.');
+  const a = lastAction;
+  if(a.type==='add') tasks = tasks.filter(x=>x.id!==a.item.id);
+  else if(a.type==='remove') tasks.splice(a.index,0,a.item);
+  else if(a.type==='toggle'){ const t = tasks.find(x=>x.id===a.item.id); if(t) t.done = !t.done; }
+  else if(a.type==='edit'){ const t = tasks.find(x=>x.id===a.before.id); if(t){ t.text=a.before.text; t.tag=a.before.tag; } }
+  else if(a.type==='reorder'){
+    // reverse reorder
+    const from = tasks.findIndex(x=>x.id===a.id);
+    if(from>=0){
+      const [it] = tasks.splice(from,1);
+      tasks.splice(a.from,0,it);
+    }
+  }
+  lastAction = null;
+  save();
+});
+
+// initial render
+render();
+</script>
+</body>
+</html>

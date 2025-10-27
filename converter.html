@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Konverter Mata Uang</title>
+<style>
+  body{font-family:Inter,system-ui;background:#041025;color:#ecf6f8;margin:0;display:flex;align-items:center;justify-content:center;height:100vh}
+  .card{width:720px;background:linear-gradient(180deg,#021226,#04122a);padding:22px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,0.6)}
+  h1{margin:0 0 10px}
+  .row{display:flex;gap:8px;margin:8px 0}
+  input,select,button{padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+  .history{margin-top:12px;max-height:160px;overflow:auto;background:rgba(255,255,255,0.02);padding:8px;border-radius:8px}
+  .small{font-size:13px;color:#9fb2c3}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Konverter Mata Uang — Local Rates</h1>
+  <p class="small">Masukkan jumlah, pilih mata uang asal & tujuan. Bisa tambah/ubah kurs manual.</p>
+
+  <div class="row">
+    <input id="amount" type="number" placeholder="Jumlah" min="0" step="any" />
+    <select id="from"></select>
+    <select id="to"></select>
+    <button id="convert">Konversi</button>
+  </div>
+
+  <div class="row">
+    <div style="flex:1">
+      <h4 class="small">Kelola Kurs</h4>
+      <input id="rateCur" placeholder="Kode (contoh: USD)" style="width:30%;"/>
+      <input id="rateVal" placeholder="Nilai per 1 USD (contoh: 1, IDR 15000)" style="width:30%;"/>
+      <button id="addRate">Tambah/Ubah</button>
+    </div>
+  </div>
+
+  <div id="result" class="small" style="margin-top:12px"></div>
+
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px">
+    <div class="small">Riwayat konversi terakhir (localStorage)</div>
+    <button id="clearHistory">Bersihkan</button>
+  </div>
+  <div id="history" class="history small"></div>
+</div>
+
+<script>
+/* Simple converter with editable rates + history */
+const LS_RATES='conv_rates_v1';
+const LS_HIST='conv_hist_v1';
+
+// default rates relative to USD for demo (1 USD = X currency)
+const defaultRates = { USD:1, IDR:15000, EUR:0.92, JPY:156.5, SGD:1.36 };
+
+let rates = JSON.parse(localStorage.getItem(LS_RATES) || 'null') || defaultRates;
+let history = JSON.parse(localStorage.getItem(LS_HIST) || '[]');
+
+const fromSel = document.getElementById('from');
+const toSel = document.getElementById('to');
+const amountEl = document.getElementById('amount');
+const resultEl = document.getElementById('result');
+const historyEl = document.getElementById('history');
+
+function refreshSelects(){
+  const keys = Object.keys(rates).sort();
+  fromSel.innerHTML = keys.map(k=>`<option value="${k}">${k}</option>`).join('');
+  toSel.innerHTML = keys.map(k=>`<option value="${k}">${k}</option>`).join('');
+}
+function saveRates(){ localStorage.setItem(LS_RATES, JSON.stringify(rates)); }
+function saveHist(){ localStorage.setItem(LS_HIST, JSON.stringify(history)); }
+
+function convert(){
+  const amt = parseFloat(amountEl.value);
+  if(isNaN(amt) || amt < 0) return alert('Masukkan jumlah yang valid.');
+  const a = fromSel.value, b = toSel.value;
+  if(!rates[a] || !rates[b]) return alert('Mata uang tidak tersedia.');
+  // Convert via USD pivot: amount_in_usd = amt / rates[a]; result = amount_in_usd * rates[b]
+  const inUSD = amt / rates[a];
+  const out = inUSD * rates[b];
+  resultEl.textContent = `${amt} ${a} = ${round(out)} ${b} (berdasarkan kurs lokal)`;
+  history.unshift({time:new Date().toISOString(), from:a, to:b, amount:amt, result:round(out)});
+  if(history.length>20) history.pop();
+  saveHist(); renderHistory();
+}
+
+function round(n){ return Math.round(n*100)/100; }
+
+document.getElementById('convert').addEventListener('click', convert);
+document.getElementById('clearHistory').addEventListener('click', ()=>{ history=[]; saveHist(); renderHistory(); });
+document.getElementById('addRate').addEventListener('click', ()=>{
+  const code = document.getElementById('rateCur').value.trim().toUpperCase();
+  const val = parseFloat(document.getElementById('rateVal').value);
+  if(!code || isNaN(val) || val<=0) return alert('Masukkan kode dan nilai kurs yang valid.');
+  rates[code] = val;
+  saveRates();
+  refreshSelects();
+  alert('Kurs tersimpan!');
+});
+
+function renderHistory(){
+  historyEl.innerHTML = history.length? history.map(h=>{
+    return `<div style="padding:8px;border-bottom:1px dashed rgba(255,255,255,0.03)">
+      <div><strong>${h.amount} ${h.from} → ${h.result} ${h.to}</strong></div>
+      <div class="small">${new Date(h.time).toLocaleString()}</div>
+    </div>`;
+  }).join('') : '<div class="small">Belum ada riwayat.</div>';
+}
+
+// init
+refreshSelects();
+renderHistory();
+</script>
+</body>
+</html>
